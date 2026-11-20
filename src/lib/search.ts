@@ -112,6 +112,7 @@ export function buildSearchIndex(
     });
   }
   for (const c of cards) {
+    if (c.type === "word") continue; // le mot lui-même est déjà indexé
     const w = wordMap.get(c.wordId);
     items.push({
       kind: c.type,

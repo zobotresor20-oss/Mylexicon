@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import type { Card, Example, Word } from "@/lib/types";
+import type { Card, ElementType, Example, Word } from "@/lib/types";
 import { useLexicon } from "@/lib/store";
 import { shareWord, clipboardAvailable } from "@/lib/share";
 import { findFalseFriend } from "@/lib/false-friends";
@@ -53,12 +53,14 @@ export function WordDetailSheet({
 
   if (!word) return null;
 
-  const wordCards = cards.filter((c) => c.wordId === word.id);
+  const wordCards = cards.filter((c) => c.wordId === word.id && c.type !== "word");
+  const wordCard = cards.find((c) => c.wordId === word.id && c.type === "word");
+  const isSentence = word.kind === "sentence";
   const wordExamples = examples.filter((e) => e.parentId === word.id);
-  const falseFriend = findFalseFriend(word.word);
-  const cognate = findCognate(word.word);
+  const falseFriend = isSentence ? null : findFalseFriend(word.word);
+  const cognate = isSentence ? null : findCognate(word.word);
 
-  const grouped: Record<Card["type"], Card[]> = {
+  const grouped: Record<ElementType, Card[]> = {
     chunk: wordCards.filter((c) => c.type === "chunk"),
     collocation: wordCards.filter((c) => c.type === "collocation"),
     expression: wordCards.filter((c) => c.type === "expression"),
@@ -95,7 +97,7 @@ export function WordDetailSheet({
           <SheetHeader>
             <div className="flex items-start justify-between gap-2 pr-8">
               <div className="space-y-1">
-                <SheetTitle className="flex items-center gap-2 text-2xl">
+                <SheetTitle className={`flex items-center gap-2 ${isSentence ? "text-lg" : "text-2xl"}`}>
                   <span>{word.word}</span>
                   <Phonetic value={word.phonetic} className="text-base font-normal" />
                   <SpeakButton text={word.word} />
@@ -107,9 +109,13 @@ export function WordDetailSheet({
             </div>
             <div className="flex flex-wrap items-center gap-1.5 pt-1">
               <StatusBadge status={word.status} />
-              <Badge variant="outline" className="capitalize">
-                {word.partOfSpeech}
-              </Badge>
+              {isSentence ? (
+                <Badge variant="outline">Phrase</Badge>
+              ) : (
+                <Badge variant="outline" className="capitalize">
+                  {word.partOfSpeech}
+                </Badge>
+              )}
               {word.register && (
                 <Badge variant="outline" className="capitalize">
                   {word.register}
@@ -260,10 +266,19 @@ export function WordDetailSheet({
               </div>
             )}
 
+            {wordCard && (
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                  {isSentence ? "Phrase" : "Mot"} · maîtrise
+                </span>
+                <MasteryBar level={wordCard.mastery} />
+              </div>
+            )}
+
             <Separator />
 
             {/* Éléments par type */}
-            {(["chunk", "collocation", "expression"] as const).map((type) => (
+            {!isSentence && (["chunk", "collocation", "expression"] as const).map((type) => (
               <div key={type} className="space-y-2">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">

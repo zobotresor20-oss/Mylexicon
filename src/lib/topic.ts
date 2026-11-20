@@ -18,7 +18,7 @@ export function pickTopicWords(
 ): Word[] {
   const now = Date.now();
   const pool = words
-    .filter((w) => w.translation.trim() && !exclude.has(w.id))
+    .filter((w) => w.translation.trim() && w.kind !== "sentence" && !exclude.has(w.id))
     .map((w) => {
       const wc = cards.filter((c) => c.wordId === w.id);
       const avg = wc.length ? wc.reduce((s, c) => s + c.mastery, 0) / wc.length : 0;

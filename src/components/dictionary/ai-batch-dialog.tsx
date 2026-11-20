@@ -33,6 +33,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Phonetic } from "@/components/shared/phonetic";
+import { guessKind } from "@/lib/entry-kind";
 import { cn } from "@/lib/utils";
 
 const MAX_WORDS = 20;
@@ -108,7 +109,7 @@ export function AiBatchDialog({
       }
 
       try {
-        const entry = await generateEntry(word);
+        const entry = await generateEntry(word, guessKind(word));
         setItems((prev) => [...prev, { id, word, status: "ready", entry }]);
       } catch (err) {
         const e = err instanceof AiError ? err : new AiError("server", "Erreur inattendue.");
@@ -167,7 +168,8 @@ export function AiBatchDialog({
             Ajouter plusieurs mots avec l'IA
           </DialogTitle>
           <DialogDescription>
-            Collez vos mots du jour, un par ligne. L'IA prépare chaque fiche, vous
+            Collez vos mots, expressions ou phrases du jour, un par ligne. L'IA prépare
+            chaque fiche (une phrase entière n'a ni chunks ni collocations), vous
             vérifiez puis validez.
           </DialogDescription>
         </DialogHeader>
@@ -176,7 +178,7 @@ export function AiBatchDialog({
           <Textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder={"stubborn\nreluctant\ndrag one's feet"}
+            placeholder={"stubborn\nget down\nEvery single one of you has something you're good at."}
             rows={5}
             disabled={running}
             className="text-base"
@@ -297,17 +299,23 @@ function ResultRow({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-baseline gap-2 min-w-0">
-            <p className="vocab-word text-lg truncate">{entry.word}</p>
+            <p className={cn("vocab-word text-lg", entry.kind === "sentence" ? "break-words" : "truncate")}>{entry.word}</p>
             <Phonetic value={entry.phonetic} />
           </div>
           <p className="text-sm text-muted-foreground break-words">{entry.translation}</p>
           <div className="flex flex-wrap gap-1.5 mt-1.5">
-            <Badge variant="outline" className="capitalize">
-              {entry.partOfSpeech}
-            </Badge>
-            <Badge variant="outline">{entry.chunks.length} chunks</Badge>
-            <Badge variant="outline">{entry.collocations.length} collocations</Badge>
-            <Badge variant="outline">{entry.expressions.length} expressions</Badge>
+            {entry.kind === "sentence" ? (
+              <Badge variant="outline">Phrase</Badge>
+            ) : (
+              <>
+                <Badge variant="outline" className="capitalize">
+                  {entry.partOfSpeech}
+                </Badge>
+                <Badge variant="outline">{entry.chunks.length} chunks</Badge>
+                <Badge variant="outline">{entry.collocations.length} collocations</Badge>
+                <Badge variant="outline">{entry.expressions.length} expressions</Badge>
+              </>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-1 shrink-0">

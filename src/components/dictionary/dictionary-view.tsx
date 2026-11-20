@@ -447,6 +447,8 @@ export function DictionaryView({ onOpenAdd }: { onOpenAdd: () => void }) {
             if (missing.expressions > 0)
               missingParts.push(`${missing.expressions} expression(s)`);
             const wordCards = cards.filter((c) => c.wordId === w.id);
+            const elementCount = wordCards.filter((c) => c.type !== "word").length;
+            const isSentence = w.kind === "sentence";
             const isFF = isFalseFriend(w.word);
             const isCog = isCognate(w.word);
             // Maîtrise moyenne des cartes du mot (0-100%).
@@ -484,7 +486,12 @@ export function DictionaryView({ onOpenAdd }: { onOpenAdd: () => void }) {
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <h3 className="vocab-word text-lg truncate group-hover:text-primary transition-colors">
+                      <h3
+                        className={cn(
+                          "vocab-word text-lg group-hover:text-primary transition-colors",
+                          isSentence ? "line-clamp-2 break-words" : "truncate"
+                        )}
+                      >
                         {w.word}
                       </h3>
                       <Phonetic value={w.phonetic} className="shrink" />
@@ -508,7 +515,12 @@ export function DictionaryView({ onOpenAdd }: { onOpenAdd: () => void }) {
                         </span>
                       )}
                     </div>
-                    <p className="text-sm text-muted-foreground/80 truncate mt-0.5 leading-relaxed">
+                    <p
+                      className={cn(
+                        "text-sm text-muted-foreground/80 mt-0.5 leading-relaxed",
+                        isSentence ? "line-clamp-2 break-words" : "truncate"
+                      )}
+                    >
                       {w.translation}
                     </p>
                   </div>
@@ -519,11 +531,13 @@ export function DictionaryView({ onOpenAdd }: { onOpenAdd: () => void }) {
                 <div className="flex items-center gap-1.5 mt-3 flex-wrap">
                   <StatusBadge status={w.status} />
                   <Badge variant="outline" className="text-xs capitalize">
-                    {w.partOfSpeech}
+                    {isSentence ? "Phrase" : w.partOfSpeech}
                   </Badge>
-                  <Badge variant="outline" className="text-xs">
-                    {wordCards.length} élément(s)
-                  </Badge>
+                  {!isSentence && (
+                    <Badge variant="outline" className="text-xs">
+                      {elementCount} élément(s)
+                    </Badge>
+                  )}
                   {isFF && (
                     <Badge
                       variant="outline"

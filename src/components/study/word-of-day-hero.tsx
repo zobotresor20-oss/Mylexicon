@@ -31,7 +31,7 @@ export function WordOfDayHero({
 
   if (!wordOfDay) return null;
 
-  const wordCards = cards.filter((c) => c.wordId === wordOfDay.id);
+  const wordCards = cards.filter((c) => c.wordId === wordOfDay.id && c.type !== "word");
   const ff = isFalseFriend(wordOfDay.word);
 
   return (
@@ -80,7 +80,7 @@ export function WordOfDayHero({
               {wordOfDay.partOfSpeech}
             </span>
             <span className="inline-flex items-center rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-medium backdrop-blur-sm">
-              {wordCards.length} élément(s)
+              {wordOfDay.kind === "sentence" ? "Phrase" : `${wordCards.length} élément(s)`}
             </span>
           </div>
         </div>

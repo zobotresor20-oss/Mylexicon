@@ -48,7 +48,9 @@ export function StatsView() {
     const complete = words.filter((w) => w.status === "complete").length;
     const learning = words.filter((w) => w.status === "learning").length;
     const mastered = words.filter((w) => w.status === "mastered").length;
-    const masteredCards = cards.filter((c) => c.mastery >= 4).length;
+    // Les « éléments » sont les chunks, collocations et expressions (pas la carte du mot).
+    const elementCards = cards.filter((c) => c.type !== "word");
+    const masteredCards = elementCards.filter((c) => c.mastery >= 4).length;
     const totalReviews = studySessions.reduce((s, x) => s + x.total, 0);
     const totalCorrect = studySessions.reduce((s, x) => s + x.correct, 0);
     const successRate = totalReviews > 0 ? Math.round((totalCorrect / totalReviews) * 100) : 0;
@@ -56,7 +58,7 @@ export function StatsView() {
 
     return {
       totalWords: words.length,
-      totalCards: cards.length,
+      totalCards: elementCards.length,
       totalExamples: examples.length,
       incomplete,
       complete,

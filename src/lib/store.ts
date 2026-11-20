@@ -18,6 +18,7 @@ import type {
   StudySession,
   Word,
   WordStatus,
+  EntryKind,
 } from "./types";
 import { DAY_MS, reviewSm2 } from "./sm2";
 import { normalizePhonetic } from "./phonetic";
@@ -36,13 +37,19 @@ function todayStr(d = new Date()): string {
 function computeStatus(word: Word, cards: Card[]): WordStatus {
   if (word.status === "mastered") return "mastered";
   const wordCards = cards.filter((c) => c.wordId === word.id);
-  const chunks = wordCards.filter((c) => c.type === "chunk").length;
-  const collocations = wordCards.filter((c) => c.type === "collocation").length;
-  const expressions = wordCards.filter((c) => c.type === "expression").length;
+  // Une phrase entière n'a pas besoin d'éléments : seule sa propre carte compte.
+  if (word.kind === "sentence") {
+    return wordCards.some((c) => c.mastery < 4) ? "learning" : "complete";
+  }
+  // Pour un mot, la carte du mot elle-même ne compte pas dans la complétude.
+  const elements = wordCards.filter((c) => c.type !== "word");
+  const chunks = elements.filter((c) => c.type === "chunk").length;
+  const collocations = elements.filter((c) => c.type === "collocation").length;
+  const expressions = elements.filter((c) => c.type === "expression").length;
   const complete = chunks >= 3 && collocations >= 3 && expressions >= 3;
   if (!complete) return "incomplete";
   // Si complète et au moins une carte en apprentissage -> learning.
-  if (wordCards.some((c) => c.mastery < 4)) return "learning";
+  if (elements.some((c) => c.mastery < 4)) return "learning";
   return "complete";
 }
 
@@ -63,6 +70,8 @@ interface LexiconState {
   updateWord: (id: string, patch: Partial<Word>) => void;
   deleteWord: (id: string) => void;
   toggleFavorite: (id: string) => void;
+  /** Crée la carte du mot pour les fiches qui n'en ont pas encore. */
+  ensureWordCards: () => void;
 
   // --- Cartes (chunks/collocations/expressions) ---
   addCard: (input: NewCardInput) => string;
@@ -98,6 +107,7 @@ export interface NewWordInput {
   word: string;
   translation: string;
   phonetic?: string;
+  kind?: EntryKind;
   partOfSpeech: PartOfSpeech;
   context: string;
   register: Register | "";
@@ -162,6 +172,7 @@ export const useLexicon = create<LexiconState>()(
           word: input.word.trim(),
           translation: input.translation.trim(),
           phonetic: normalizePhonetic(input.phonetic),
+          kind: input.kind ?? "word",
           partOfSpeech: input.partOfSpeech,
           context: input.context.trim(),
           register: input.register,
@@ -172,19 +183,95 @@ export const useLexicon = create<LexiconState>()(
           createdAt: t,
           updatedAt: t,
         };
-        set((s) => ({ words: [word, ...s.words] }));
+        // Chaque fiche a sa propre carte : elle sert de première carte aux flashcards
+        // et permet de réviser une phrase qui n'a ni chunks ni collocations.
+        const wordCard: Card = {
+          id: uuid(),
+          wordId: id,
+          type: "word",
+          content: word.word,
+          translation: word.translation,
+          mastery: 0,
+          easeFactor: 2.5,
+          interval: 0,
+          repetitions: 0,
+          lastReviewed: null,
+          nextReview: t,
+          errorCount: 0,
+          createdAt: t,
+          updatedAt: t,
+        };
+        word.status = computeStatus(word, [wordCard]);
+        set((s) => ({ words: [word, ...s.words], cards: [...s.cards, wordCard] }));
         return id;
       },
 
       updateWord: (id, patch) =>
-        set((s) => ({
-          words: s.words.map((w) => {
+        set((s) => {
+          const words = s.words.map((w) => {
             if (w.id !== id) return w;
             const updated: Word = { ...w, ...patch, updatedAt: now() };
             updated.status = computeStatus(updated, s.cards);
             return updated;
-          }),
-        })),
+          });
+          // La carte du mot suit le texte et la traduction de la fiche.
+          const updatedWord = words.find((w) => w.id === id);
+          const cards =
+            updatedWord && (patch.word !== undefined || patch.translation !== undefined)
+              ? s.cards.map((c) =>
+                  c.wordId === id && c.type === "word"
+                    ? {
+                        ...c,
+                        content: updatedWord.word,
+                        translation: updatedWord.translation,
+                        updatedAt: now(),
+                      }
+                    : c
+                )
+              : s.cards;
+          return { words, cards };
+        }),
+
+      ensureWordCards: () => {
+        const s = get();
+        const have = new Set(s.cards.filter((c) => c.type === "word").map((c) => c.wordId));
+        const missing = s.words.filter((w) => !have.has(w.id));
+        if (missing.length === 0) return;
+        const t = now();
+        const created: Card[] = missing.map((w) => {
+          const others = s.cards.filter((c) => c.wordId === w.id);
+          // Elle revient en même temps que les autres cartes du mot, sans tout rendre dû d'un coup.
+          const nextReview = others.length ? Math.min(...others.map((c) => c.nextReview)) : t;
+          return {
+            id: uuid(),
+            wordId: w.id,
+            type: "word",
+            content: w.word,
+            translation: w.translation,
+            mastery: 0,
+            easeFactor: 2.5,
+            interval: 0,
+            repetitions: 0,
+            lastReviewed: null,
+            nextReview,
+            errorCount: 0,
+            createdAt: t,
+            updatedAt: t,
+          };
+        });
+        const ids = new Set(missing.map((w) => w.id));
+        set((prev) => {
+          const all = [...prev.cards, ...created];
+          return {
+            cards: all,
+            words: prev.words.map((w) =>
+              ids.has(w.id) && w.kind === "sentence"
+                ? { ...w, status: computeStatus(w, all) }
+                : w
+            ),
+          };
+        });
+      },
 
       deleteWord: (id) =>
         set((s) => ({
@@ -412,7 +499,7 @@ export const useLexicon = create<LexiconState>()(
         };
       },
 
-      restoreBackup: (data, replace) =>
+      restoreBackup: (data, replace) => {
         set((s) => {
           if (replace) {
             return {
@@ -440,7 +527,10 @@ export const useLexicon = create<LexiconState>()(
             searchHistory: [...s.searchHistory, ...(data.searchHistory ?? [])].slice(0, 20),
             settings: { ...DEFAULT_SETTINGS, ...data.settings },
           };
-        }),
+        });
+        // Les anciennes sauvegardes n'ont pas de carte du mot : on les crée.
+        get().ensureWordCards();
+      },
 
       loadDemoData: () => {
         // Les données de démo sont chargées via un module dédié pour éviter

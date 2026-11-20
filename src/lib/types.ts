@@ -32,6 +32,12 @@ export type WordStatus = "incomplete" | "complete" | "learning" | "mastered";
 /** Type d'élément rattaché à un mot. */
 export type ElementType = "chunk" | "collocation" | "expression";
 
+/** Type d'une carte : la carte du mot lui-même, ou l'un de ses éléments. */
+export type CardType = ElementType | "word";
+
+/** Une fiche est un mot (ou une expression courte) ou une phrase entière. */
+export type EntryKind = "word" | "sentence";
+
 /** Direction d'une carte pour les flashcards. */
 export type CardDirection = "en-fr" | "fr-en";
 
@@ -46,7 +52,7 @@ export type Accent = "britannique" | "américain";
 export interface Card {
   id: string;
   wordId: string;
-  type: ElementType;
+  type: CardType;
   content: string; // anglais
   translation: string; // français (obligatoire)
   /** Niveau de maîtrise 0 (nouveau) -> 5 (maîtrisé). */
@@ -93,6 +99,8 @@ export interface Word {
   translation: string; // français (obligatoire)
   /** Transcription phonétique (API), sans barres obliques. Facultative. */
   phonetic?: string;
+  /** « word » par défaut ; « sentence » pour une phrase entière (sans éléments). */
+  kind?: EntryKind;
   partOfSpeech: PartOfSpeech;
   context: string; // situation / registre libre
   register: Register | "";

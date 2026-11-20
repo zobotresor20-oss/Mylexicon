@@ -8,6 +8,7 @@ import { useLexicon } from "@/lib/store";
 export function Providers({ children }: { children: React.ReactNode }) {
   const fontScale = useLexicon((s) => s.settings.fontScale);
   const resetDailyCountersIfNeeded = useLexicon((s) => s.resetDailyCountersIfNeeded);
+  const ensureWordCards = useLexicon((s) => s.ensureWordCards);
 
   // Applique l'échelle de police réglable.
   useEffect(() => {
@@ -18,6 +19,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     resetDailyCountersIfNeeded();
   }, [resetDailyCountersIfNeeded]);
+
+  // Crée la carte du mot pour les fiches qui existaient avant cette fonction.
+  useEffect(() => {
+    ensureWordCards();
+  }, [ensureWordCards]);
 
   return (
     <ThemeProvider

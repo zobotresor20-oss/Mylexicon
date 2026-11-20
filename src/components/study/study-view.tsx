@@ -469,7 +469,32 @@ function FlashcardSession({
     else if (source === "errors") list = selectErrorCards(state);
     else list = state.cards;
     if (wordId) list = list.filter((c) => c.wordId === wordId);
-    return [...list].sort((a, b) => a.nextReview - b.nextReview);
+    // Regroupe par mot : d'abord la carte du mot (traduction, définition), puis ses
+    // chunks, collocations et expressions. Les mots passent dans l'ordre d'échéance.
+    const ORDER: Record<Card["type"], number> = {
+      word: 0,
+      chunk: 1,
+      collocation: 2,
+      expression: 3,
+    };
+    const sorted = [...list].sort((a, b) => a.nextReview - b.nextReview);
+    const groups = new Map<string, Card[]>();
+    for (const c of sorted) {
+      const g = groups.get(c.wordId);
+      if (g) g.push(c);
+      else groups.set(c.wordId, [c]);
+    }
+    const out: Card[] = [];
+    for (const [wid, group] of groups) {
+      // La carte du mot est toujours proposée en premier, même si elle n'est pas encore due.
+      if (!group.some((c) => c.type === "word")) {
+        const intro = state.cards.find((c) => c.wordId === wid && c.type === "word");
+        if (intro) group.push(intro);
+      }
+      group.sort((a, b) => ORDER[a.type] - ORDER[b.type] || a.nextReview - b.nextReview);
+      out.push(...group);
+    }
+    return out;
   }, []);
 
   const [idx, setIdx] = useState(0);
@@ -478,6 +503,11 @@ function FlashcardSession({
   const [total, setTotal] = useState(0);
   const [done, setDone] = useState(false);
   const startTime = useMemo(() => Date.now(), []);
+  // Verrou : un double toucher rapide ne doit pas faire sauter une carte.
+  const lockRef = useRef(false);
+  useEffect(() => {
+    lockRef.current = false;
+  }, [idx]);
 
   if (queue.length === 0) {
     return (
@@ -498,6 +528,8 @@ function FlashcardSession({
   const backText = frontEn ? card.translation : card.content;
 
   function answer(quality: number) {
+    if (lockRef.current) return;
+    lockRef.current = true;
     reviewCard(card.id, quality);
     const ok = quality >= 3;
     setTotal((t) => t + 1);
@@ -527,6 +559,7 @@ function FlashcardSession({
           total={total}
           onExit={onExit}
           onRetry={() => {
+            lockRef.current = false;
             setIdx(0);
             setFlipped(false);
             setCorrect(0);
@@ -549,7 +582,7 @@ function FlashcardSession({
       <div className="flex-1 flex flex-col">
         <div className="flex items-center justify-center gap-2 mb-3">
           <Badge variant="outline" className="capitalize">
-            {card.type}
+            {card.type === "word" ? (word?.kind === "sentence" ? "Phrase" : "Mot") : card.type}
           </Badge>
           <span className="text-xs text-muted-foreground">
             {frontEn ? "Anglais → Français" : "Français → Anglais"}
@@ -585,7 +618,7 @@ function FlashcardSession({
                 className="absolute inset-0 rounded-2xl border-2 bg-card flex flex-col items-center justify-center p-6 text-center"
                 style={{ backfaceVisibility: "hidden" }}
               >
-                <p className="text-2xl font-bold break-words">{frontText}</p>
+                <p className={cn("font-bold break-words", frontText.length > 60 ? "text-lg" : "text-2xl")}>{frontText}</p>
                 {frontEn && (
                   <div className="mt-3">
                     <SpeakButton text={card.content} size="sm" />
@@ -603,10 +636,15 @@ function FlashcardSession({
                   transform: "rotateY(180deg)",
                 }}
               >
-                <p className="text-2xl font-bold break-words">{backText}</p>
-                {word && (
+                <p className={cn("font-bold break-words", backText.length > 60 ? "text-lg" : "text-2xl")}>{backText}</p>
+                {word && card.type !== "word" && (
                   <p className="text-xs text-muted-foreground mt-2">
                     fiche : {word.word} — {word.translation}
+                  </p>
+                )}
+                {word && card.type === "word" && (word.context || word.notes) && (
+                  <p className="text-xs text-muted-foreground mt-2 line-clamp-4">
+                    {word.context || word.notes}
                   </p>
                 )}
                 {word && !hidePhonetic && (

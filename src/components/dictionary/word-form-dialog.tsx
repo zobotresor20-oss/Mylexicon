@@ -12,11 +12,14 @@ import type {
   PartOfSpeech,
   Register,
   Word,
+  EntryKind,
 } from "@/lib/types";
 import { useLexicon, type NewWordInput } from "@/lib/store";
 import { findFalseFriend } from "@/lib/false-friends";
 import { generateEntry, AiError } from "@/lib/ai";
 import { normalizePhonetic } from "@/lib/phonetic";
+import { guessKind } from "@/lib/entry-kind";
+import { cn } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -114,6 +117,10 @@ export function WordFormDialog({
   const [draftCards, setDraftCards] = useState<DraftCard[]>([]);
   const [draftExamples, setDraftExamples] = useState<DraftExample[]>([]);
   const [aiLoading, setAiLoading] = useState(false);
+  // Mot ou expression courte, ou phrase entière (sans chunks ni collocations).
+  const [entryKind, setEntryKind] = useState<EntryKind>("word");
+  const [kindTouched, setKindTouched] = useState(false);
+  const isSentence = entryKind === "sentence";
 
   // Initialise le formulaire à l'ouverture (synchronisation prop -> état local
   // du formulaire). Pattern légitime pour un dialogue réutilisable.
@@ -124,13 +131,18 @@ export function WordFormDialog({
       setWord(editingWord.word);
       setTranslation(editingWord.translation);
       setPhonetic(editingWord.phonetic ?? "");
+      setEntryKind(editingWord.kind ?? "word");
+      setKindTouched(true);
       setPartOfSpeech(editingWord.partOfSpeech);
       setRegister(editingWord.register);
       setContext(editingWord.context);
       setNotes(editingWord.notes);
       setTags(editingWord.tags);
       const existingCards = cards
-        .filter((c) => c.wordId === editingWord.id)
+        .filter(
+          (c): c is Card & { type: ElementType } =>
+            c.wordId === editingWord.id && c.type !== "word"
+        )
         .map((c) => ({
           id: c.id,
           type: c.type,
@@ -155,6 +167,8 @@ export function WordFormDialog({
       setWord(prefillWord ?? "");
       setTranslation("");
       setPhonetic("");
+      setEntryKind(prefillWord ? guessKind(prefillWord) : "word");
+      setKindTouched(false);
       setPartOfSpeech("nom");
       setRegister("courant");
       setContext("");
@@ -166,6 +180,13 @@ export function WordFormDialog({
     setTagInput("");
   }, [open, editingWord, cards, examples, prefillWord]);
   /* eslint-enable react-hooks/set-state-in-effect */
+
+  // Pendant la saisie, on propose « Phrase » dès que le texte ressemble à une phrase.
+  // Dès que l'utilisateur choisit lui-même, on ne change plus.
+  useEffect(() => {
+    if (editingWord || kindTouched) return;
+    setEntryKind(guessKind(word));
+  }, [word, kindTouched, editingWord]);
 
   // Remplit tout le formulaire à partir de la fiche générée par l'IA.
   async function handleGenerate() {
@@ -181,7 +202,7 @@ export function WordFormDialog({
       return;
     setAiLoading(true);
     try {
-      const entry = await generateEntry(w);
+      const entry = await generateEntry(w, entryKind);
       setWord(entry.word);
       setTranslation(entry.translation);
       setPhonetic(entry.phonetic ?? "");
@@ -272,6 +293,8 @@ export function WordFormDialog({
     counts.chunk >= 3 && counts.collocation >= 3 && counts.expression >= 3;
 
   function handleSave() {
+    // Une phrase entière n'a pas d'éléments : on ignore ceux qui auraient été saisis avant le changement.
+    const cardsToSave = isSentence ? [] : draftCards;
     if (!word.trim()) {
       toast.error("Le mot anglais est obligatoire.");
       return;
@@ -281,7 +304,7 @@ export function WordFormDialog({
       return;
     }
     // Vérifie que chaque carte a sa traduction.
-    for (const c of draftCards) {
+    for (const c of cardsToSave) {
       if (c.content.trim() && !c.translation.trim()) {
         toast.error(`Traduction manquante pour : ${c.content}`);
         return;
@@ -301,8 +324,9 @@ export function WordFormDialog({
     const input: NewWordInput = {
       word,
       translation,
-      phonetic: normalizePhonetic(phonetic),
-      partOfSpeech,
+      phonetic: isSentence ? "" : normalizePhonetic(phonetic),
+      kind: entryKind,
+      partOfSpeech: isSentence ? "expression" : partOfSpeech,
       register: register || "",
       context,
       notes,
@@ -318,7 +342,7 @@ export function WordFormDialog({
     }
 
     // Gère les cartes.
-    for (const dc of draftCards) {
+    for (const dc of cardsToSave) {
       if (!dc.content.trim()) continue;
       if (dc.isNew) {
         const newCardId = addCard({
@@ -350,7 +374,7 @@ export function WordFormDialog({
     // Supprime les cartes existantes retirées.
     if (editingWord) {
       const existingCardIds = cards
-        .filter((c) => c.wordId === editingWord.id)
+        .filter((c) => c.wordId === editingWord.id && c.type !== "word")
         .map((c) => c.id);
       const keptIds = draftCards
         .filter((c) => c.existingId)
@@ -407,18 +431,66 @@ export function WordFormDialog({
         </DialogHeader>
 
         <div className="space-y-4">
+          {!editingWord && (
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+                {(
+                  [
+                    ["word", "Mot ou expression"],
+                    ["sentence", "Phrase entière"],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => {
+                      setEntryKind(k);
+                      setKindTouched(true);
+                    }}
+                    className={cn(
+                      "rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                      entryKind === k
+                        ? "bg-background text-foreground shadow-sm"
+                        : "text-muted-foreground"
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {isSentence && (
+                <p className="text-xs text-muted-foreground">
+                  Une phrase entière n'a pas besoin de chunks, de collocations ni
+                  d'expressions : elle est révisée telle quelle dans les flashcards,
+                  avec sa traduction.
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Section mot */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="wf-word">Mot (anglais) *</Label>
+              <Label htmlFor="wf-word">{isSentence ? "Phrase (anglais) *" : "Mot (anglais) *"}</Label>
               <div className="flex gap-2">
-                <Input
-                  id="wf-word"
-                  value={word}
-                  onChange={(e) => setWord(e.target.value)}
-                  placeholder="ex : stubborn"
-                  autoFocus
-                />
+                {isSentence ? (
+                  <Textarea
+                    id="wf-word"
+                    value={word}
+                    onChange={(e) => setWord(e.target.value)}
+                    placeholder="ex : Every single one of you has something that you're good at."
+                    rows={3}
+                    autoFocus
+                  />
+                ) : (
+                  <Input
+                    id="wf-word"
+                    value={word}
+                    onChange={(e) => setWord(e.target.value)}
+                    placeholder="ex : stubborn"
+                    autoFocus
+                  />
+                )}
                 {word.trim() && <SpeakButton text={word} />}
               </div>
               {!editingWord && (
@@ -458,15 +530,26 @@ export function WordFormDialog({
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="wf-trans">Traduction française *</Label>
-              <Input
-                id="wf-trans"
-                value={translation}
-                onChange={(e) => setTranslation(e.target.value)}
-                placeholder="ex : têtu, obstiné"
-              />
+              {isSentence ? (
+                <Textarea
+                  id="wf-trans"
+                  value={translation}
+                  onChange={(e) => setTranslation(e.target.value)}
+                  placeholder="ex : Chacun d'entre vous a quelque chose dans lequel il excelle."
+                  rows={3}
+                />
+              ) : (
+                <Input
+                  id="wf-trans"
+                  value={translation}
+                  onChange={(e) => setTranslation(e.target.value)}
+                  placeholder="ex : têtu, obstiné"
+                />
+              )}
             </div>
           </div>
 
+          {!isSentence && (
           <div className="space-y-1.5">
             <Label htmlFor="wf-phonetic">Prononciation (phonétique)</Label>
             <Input
@@ -483,8 +566,10 @@ export function WordFormDialog({
               l'IA selon l'accent choisi dans les Réglages, et modifiable.
             </p>
           </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
+            {!isSentence && (
             <div className="space-y-1.5">
               <Label>Nature grammaticale</Label>
               <Select
@@ -503,6 +588,7 @@ export function WordFormDialog({
                 </SelectContent>
               </Select>
             </div>
+            )}
             <div className="space-y-1.5">
               <Label>Registre</Label>
               <Select
@@ -584,6 +670,8 @@ export function WordFormDialog({
             )}
           </div>
 
+          {!isSentence && (
+          <>
           {/* Statut complétude */}
           <div className="rounded-lg border bg-muted/40 p-3 text-sm">
             <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -729,6 +817,8 @@ export function WordFormDialog({
               </AnimatePresence>
             </div>
           ))}
+          </>
+          )}
 
           {/* Exemples rattachés au mot */}
           <div className="space-y-2">

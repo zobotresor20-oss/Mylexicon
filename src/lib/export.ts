@@ -39,6 +39,7 @@ export function exportCsv(
 
   const cardsByWord = new Map<string, Card[]>();
   for (const c of cards) {
+    if (c.type === "word") continue; // la carte du mot n'est pas un élément
     const arr = cardsByWord.get(c.wordId) ?? [];
     arr.push(c);
     cardsByWord.set(c.wordId, arr);

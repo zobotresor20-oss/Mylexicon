@@ -4,7 +4,8 @@
 // qui vérifie le code d'accès puis interroge Gemini côté serveur.
 // ----------------------------------------------------------------------------
 
-import type { PartOfSpeech, Register } from "./types";
+import type { EntryKind, PartOfSpeech, Register } from "./types";
+import { MAX_SENTENCE_LENGTH, looksLikeSentence, wordCount } from "./entry-kind";
 import { useLexicon } from "./store";
 
 export interface GeneratedElement {
@@ -14,6 +15,8 @@ export interface GeneratedElement {
 }
 
 export interface GeneratedEntry {
+  /** « sentence » pour une phrase entière (sans chunks, collocations ni expressions). */
+  kind?: EntryKind;
   word: string;
   translation: string;
   phonetic: string;
@@ -111,7 +114,10 @@ export async function checkAccessCode(code: string): Promise<void> {
 }
 
 /** Demande à l'IA la fiche complète d'un mot ou d'une expression. */
-export async function generateEntry(word: string): Promise<GeneratedEntry> {
+export async function generateEntry(
+  word: string,
+  kind: EntryKind = "word"
+): Promise<GeneratedEntry> {
   const code = getAccessCode();
   if (!code) {
     throw new AiError(
@@ -121,7 +127,7 @@ export async function generateEntry(word: string): Promise<GeneratedEntry> {
   }
   // La transcription phonétique suit l'accent choisi dans les Réglages.
   const accent = useLexicon.getState().settings.accent;
-  const res = await callApi({ word, code, accent });
+  const res = await callApi({ word, code, accent, kind });
   if (!res.ok) throw await readError(res);
   const data = await res.json();
   return data.entry as GeneratedEntry;
@@ -134,6 +140,7 @@ export function saveGeneratedEntry(entry: GeneratedEntry): string {
     word: entry.word,
     translation: entry.translation,
     phonetic: entry.phonetic,
+    kind: entry.kind ?? "word",
     partOfSpeech: entry.partOfSpeech,
     context: entry.context,
     register: entry.register,
@@ -165,12 +172,35 @@ export function saveGeneratedEntry(entry: GeneratedEntry): string {
   return wordId;
 }
 
-/** Découpe une liste collée (une entrée par ligne, ou séparées par , ou ;). */
+/**
+ * Découpe une liste collée : une entrée par ligne. Une ligne de mots courts séparés
+ * par des virgules (« stubborn, reluctant ») devient plusieurs entrées ; une phrase
+ * avec ses virgules reste entière. Le point-virgule sépare toujours.
+ */
+function splitEntries(raw: string): string[] {
+  const out: string[] = [];
+  for (const line of raw.split(/\n+/)) {
+    for (const segment of line.split(";")) {
+      const seg = segment.trim();
+      if (!seg) continue;
+      const parts = seg.split(",").map((p) => p.trim()).filter(Boolean);
+      const isList =
+        parts.length > 1 &&
+        !/[.!?…]$/.test(seg) &&
+        !looksLikeSentence(seg) &&
+        parts.every((p) => wordCount(p) <= 2);
+      if (isList) out.push(...parts);
+      else out.push(seg);
+    }
+  }
+  return out;
+}
+
 export function parseWordList(raw: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const part of raw.split(/[\n;,]+/)) {
-    const w = part.replace(/\s+/g, " ").trim().slice(0, 80);
+  for (const part of splitEntries(raw)) {
+    const w = part.replace(/\s+/g, " ").trim().slice(0, MAX_SENTENCE_LENGTH);
     if (!w) continue;
     const key = w.toLowerCase();
     if (seen.has(key)) continue;
