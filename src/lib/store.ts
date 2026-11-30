@@ -20,7 +20,8 @@ import type {
   WordStatus,
   EntryKind,
 } from "./types";
-import { DAY_MS, reviewSm2 } from "./sm2";
+import { DAY_MS } from "./sm2";
+import { scheduleNext, masteryFromRepetitions, initialNextReview } from "./schedule";
 import { normalizePhonetic } from "./phonetic";
 
 // ----------------------------------------------------------------------------
@@ -196,7 +197,7 @@ export const useLexicon = create<LexiconState>()(
           interval: 0,
           repetitions: 0,
           lastReviewed: null,
-          nextReview: t,
+          nextReview: initialNextReview("word", t),
           errorCount: 0,
           createdAt: t,
           updatedAt: t,
@@ -303,7 +304,7 @@ export const useLexicon = create<LexiconState>()(
           interval: 0,
           repetitions: 0,
           lastReviewed: null,
-          nextReview: t,
+          nextReview: initialNextReview(input.type, t),
           errorCount: 0,
           createdAt: t,
           updatedAt: t,
@@ -348,9 +349,8 @@ export const useLexicon = create<LexiconState>()(
         set((s) => ({
           cards: s.cards.map((c) => {
             if (c.id !== id) return c;
-            const next = reviewSm2(
+            const next = scheduleNext(
               {
-                easeFactor: c.easeFactor,
                 interval: c.interval,
                 repetitions: c.repetitions,
                 lastReviewed: c.lastReviewed,
@@ -358,18 +358,7 @@ export const useLexicon = create<LexiconState>()(
               },
               quality
             );
-            const mastery =
-              next.repetitions === 0
-                ? 0
-                : next.interval < 3
-                ? 1
-                : next.interval < 7
-                ? 2
-                : next.interval < 21
-                ? 3
-                : next.interval < 60
-                ? 4
-                : 5;
+            const mastery = masteryFromRepetitions(next.repetitions);
             const errorCount = quality < 3 ? c.errorCount + 1 : c.errorCount;
             return {
               ...c,

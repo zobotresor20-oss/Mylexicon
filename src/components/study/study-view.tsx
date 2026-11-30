@@ -445,6 +445,11 @@ function SessionHost({
 // Flashcards
 // ============================================================================
 
+// Plafond de cartes par session « À réviser aujourd'hui » : le calendrier fixe
+// peut rendre beaucoup de cartes dues le même jour ; on garde la session légère
+// et le reste attend sagement le prochain passage, sans rien perdre.
+const DUE_SESSION_CAP = 40;
+
 function FlashcardSession({
   direction,
   source,
@@ -463,7 +468,7 @@ function FlashcardSession({
   const addStudySession = useLexicon((s) => s.addStudySession);
   const hidePhonetic = useLexicon((s) => !!s.settings.hidePhoneticInStudy);
 
-  const queue = useMemo<Card[]>(() => {
+  const queueInfo = useMemo<{ out: Card[]; remaining: number }>(() => {
     let list: Card[];
     if (source === "due") list = selectDueCards(state);
     else if (source === "errors") list = selectErrorCards(state);
@@ -484,7 +489,7 @@ function FlashcardSession({
       if (g) g.push(c);
       else groups.set(c.wordId, [c]);
     }
-    const out: Card[] = [];
+    const fullOut: Card[] = [];
     for (const [wid, group] of groups) {
       // La carte du mot est toujours proposée en premier, même si elle n'est pas encore due.
       if (!group.some((c) => c.type === "word")) {
@@ -492,10 +497,21 @@ function FlashcardSession({
         if (intro) group.push(intro);
       }
       group.sort((a, b) => ORDER[a.type] - ORDER[b.type] || a.nextReview - b.nextReview);
-      out.push(...group);
+      fullOut.push(...group);
     }
-    return out;
+    if (source !== "due" || fullOut.length <= DUE_SESSION_CAP) {
+      return { out: fullOut, remaining: 0 };
+    }
+    // On coupe entre deux mots (jamais au milieu des cartes d'un même mot).
+    let cut = 0;
+    for (const [, group] of groups) {
+      if (cut > 0 && cut + group.length > DUE_SESSION_CAP) break;
+      cut += group.length;
+    }
+    cut = Math.max(1, Math.min(cut || DUE_SESSION_CAP, fullOut.length));
+    return { out: fullOut.slice(0, cut), remaining: fullOut.length - cut };
   }, []);
+  const queue = queueInfo.out;
 
   const [idx, setIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
@@ -503,11 +519,10 @@ function FlashcardSession({
   const [total, setTotal] = useState(0);
   const [done, setDone] = useState(false);
   const startTime = useMemo(() => Date.now(), []);
-  // Verrou : un double toucher rapide ne doit pas faire sauter une carte.
-  const lockRef = useRef(false);
-  useEffect(() => {
-    lockRef.current = false;
-  }, [idx]);
+  // Verrou : un double toucher (ou un double événement) ne doit jamais compter
+  // deux fois la même carte. On verrouille par identifiant de carte, pas
+  // seulement par un booléen, pour rester fiable même en cas de ré-affichage.
+  const answeredCardRef = useRef<string | null>(null);
 
   if (queue.length === 0) {
     return (
@@ -521,15 +536,18 @@ function FlashcardSession({
     );
   }
 
-  const card = queue[idx];
+  // Garde-fou : idx ne doit jamais dépasser la file, mais on protège quand même
+  // le rendu d'un éventuel plantage si cela arrivait.
+  const safeIdx = Math.min(idx, queue.length - 1);
+  const card = queue[safeIdx];
   const word = state.words.find((w) => w.id === card.wordId);
   const frontEn = direction === "en-fr";
   const frontText = frontEn ? card.content : card.translation;
   const backText = frontEn ? card.translation : card.content;
 
   function answer(quality: number) {
-    if (lockRef.current) return;
-    lockRef.current = true;
+    if (answeredCardRef.current === card.id) return;
+    answeredCardRef.current = card.id;
     reviewCard(card.id, quality);
     const ok = quality >= 3;
     setTotal((t) => t + 1);
@@ -559,7 +577,7 @@ function FlashcardSession({
           total={total}
           onExit={onExit}
           onRetry={() => {
-            lockRef.current = false;
+            answeredCardRef.current = null;
             setIdx(0);
             setFlipped(false);
             setCorrect(0);
@@ -567,6 +585,12 @@ function FlashcardSession({
             setDone(false);
           }}
         />
+        {queueInfo.remaining > 0 && (
+          <p className="text-center text-xs text-muted-foreground -mt-2">
+            {queueInfo.remaining} carte(s) de plus vous attendent aujourd'hui : revenez
+            sur « À réviser aujourd'hui » pour continuer.
+          </p>
+        )}
       </SessionShell>
     );
   }
@@ -580,6 +604,12 @@ function FlashcardSession({
       questionKey={idx}
     >
       <div className="flex-1 flex flex-col">
+        {queueInfo.remaining > 0 && (
+          <p className="text-xs text-muted-foreground text-center mb-2">
+            Session limitée à {DUE_SESSION_CAP} cartes pour rester légère · encore{" "}
+            {queueInfo.remaining} à réviser aujourd'hui
+          </p>
+        )}
         <div className="flex items-center justify-center gap-2 mb-3">
           <Badge variant="outline" className="capitalize">
             {card.type === "word" ? (word?.kind === "sentence" ? "Phrase" : "Mot") : card.type}
