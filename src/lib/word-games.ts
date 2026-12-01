@@ -14,13 +14,16 @@ export function normalizeLetters(raw: string): string {
     .toUpperCase();
 }
 
+/** Longueur maximale (en lettres) d'un mot utilisable dans une grille de mots mêlés. */
+export const MAX_SEARCH_WORD_LEN = 14;
+
 /** Mot simple (sans espace) utilisable dans une grille de mots mêlés. */
-export function isSearchWord(w: Word, maxLen: number): boolean {
+export function isSearchWord(w: Word): boolean {
   const t = w.word.trim();
   if (!w.translation.trim()) return false;
   if (/\s/.test(t) || !/^[A-Za-zÀ-ÿ'’-]+$/.test(t)) return false;
   const n = normalizeLetters(t).length;
-  return n >= 3 && n <= maxLen;
+  return n >= 3 && n <= MAX_SEARCH_WORD_LEN;
 }
 
 /** Mot utilisable dans le jeu du mélange de lettres. */
@@ -38,48 +41,113 @@ export type Level = "easy" | "medium" | "hard";
 
 type Dir = [number, number];
 
-export const SEARCH_LEVELS: Record<
-  Level,
-  { label: string; size: number; count: number; dirs: Dir[]; help: string }
-> = {
-  easy: {
-    label: "Facile",
-    size: 8,
-    count: 4,
-    dirs: [
-      [0, 1],
-      [1, 0],
-    ],
-    help: "Grille 8 × 8, 4 mots, de gauche à droite et de haut en bas",
-  },
-  medium: {
-    label: "Moyen",
-    size: 10,
-    count: 6,
-    dirs: [
-      [0, 1],
-      [1, 0],
-      [1, 1],
-    ],
-    help: "Grille 10 × 10, 6 mots, avec des diagonales",
-  },
-  hard: {
-    label: "Difficile",
-    size: 12,
-    count: 8,
-    dirs: [
-      [0, 1],
-      [1, 0],
-      [1, 1],
-      [-1, 1],
-      [0, -1],
-      [-1, 0],
-      [-1, -1],
-      [1, -1],
-    ],
-    help: "Grille 12 × 12, 8 mots, dans tous les sens (même à l'envers)",
-  },
+export interface SearchLevelConfig {
+  label: string;
+  size: number;
+  count: number;
+  dirs: Dir[];
+  help: string;
+}
+
+const LEVEL_LABELS: Record<Level, string> = {
+  easy: "Facile",
+  medium: "Moyen",
+  hard: "Difficile",
 };
+
+const LEVEL_DIRS: Record<Level, Dir[]> = {
+  easy: [
+    [0, 1],
+    [1, 0],
+  ],
+  medium: [
+    [0, 1],
+    [1, 0],
+    [1, 1],
+  ],
+  hard: [
+    [0, 1],
+    [1, 0],
+    [1, 1],
+    [-1, 1],
+    [0, -1],
+    [-1, 0],
+    [-1, -1],
+    [1, -1],
+  ],
+};
+
+/** Taille de grille minimale et maximale (au-delà, la grille devient difficile à lire sur téléphone). */
+export const MIN_GRID_SIZE = 8;
+export const MAX_GRID_SIZE = 18;
+
+// Part de la grille occupée par des lettres de mots plutôt que du remplissage
+// aléatoire : plus ce taux est bas, plus les mots sont faciles à placer.
+const FILL_RATIO = 0.4;
+
+function gridSizeForCount(count: number, avgLen: number, longest: number): number {
+  if (count <= 0) return MIN_GRID_SIZE;
+  const area = (count * avgLen) / FILL_RATIO;
+  const side = Math.ceil(Math.sqrt(area));
+  return Math.min(Math.max(side, longest, MIN_GRID_SIZE), MAX_GRID_SIZE);
+}
+
+function helpFor(level: Level, size: number, count: number): string {
+  const mots = count > 1 ? "mots" : "mot";
+  const dir =
+    level === "easy"
+      ? "de gauche à droite et de haut en bas"
+      : level === "medium"
+      ? "avec des diagonales"
+      : "dans tous les sens (même à l'envers)";
+  return `Grille ${size} × ${size}, ${count} ${mots}, ${dir}`;
+}
+
+/**
+ * Calcule la taille de grille et le nombre de mots de chaque niveau d'après
+ * le dictionnaire : le niveau difficile utilise tout le vocabulaire utilisable
+ * (dans la limite où la grille reste jouable sur téléphone), le niveau moyen
+ * la moitié, le niveau facile la moitié du niveau moyen.
+ */
+export function buildSearchLevels(words: Word[]): Record<Level, SearchLevelConfig> {
+  const seen = new Set<string>();
+  const eligible = words.filter(isSearchWord).filter((w) => {
+    const letters = normalizeLetters(w.word);
+    if (seen.has(letters)) return false;
+    seen.add(letters);
+    return true;
+  });
+  const total = eligible.length;
+  const lens = eligible.map((w) => normalizeLetters(w.word).length);
+  const avgLen = lens.length ? lens.reduce((a, b) => a + b, 0) / lens.length : 5;
+  const longest = lens.length ? Math.max(...lens) : MIN_GRID_SIZE;
+
+  // Au-delà de cette taille de grille, un mot de plus ne tiendrait plus
+  // raisonnablement : c'est ce qui plafonne le niveau difficile.
+  const maxFeasible = Math.max(
+    3,
+    Math.floor((MAX_GRID_SIZE * MAX_GRID_SIZE * FILL_RATIO) / avgLen)
+  );
+
+  const hardCount = Math.max(Math.min(3, total), Math.min(total, maxFeasible));
+  const mediumCount = Math.max(Math.min(3, hardCount), Math.min(hardCount, Math.round(hardCount / 2)));
+  const easyCount = Math.max(Math.min(3, mediumCount), Math.min(mediumCount, Math.round(mediumCount / 2)));
+  const counts: Record<Level, number> = { easy: easyCount, medium: mediumCount, hard: hardCount };
+
+  const out = {} as Record<Level, SearchLevelConfig>;
+  for (const level of ["easy", "medium", "hard"] as Level[]) {
+    const count = counts[level];
+    const size = gridSizeForCount(count, avgLen, longest);
+    out[level] = {
+      label: LEVEL_LABELS[level],
+      size,
+      count,
+      dirs: LEVEL_DIRS[level],
+      help: helpFor(level, size, count),
+    };
+  }
+  return out;
+}
 
 export interface Placement {
   id: string;
@@ -106,11 +174,13 @@ function randInt(n: number): number {
 }
 
 /**
- * Construit une grille avec jusqu'à `count` mots parmi `candidates`.
+ * Construit une grille avec jusqu'à `cfg.count` mots parmi `candidates`.
  * Renvoie null si moins de 3 mots ont pu être placés.
  */
-export function buildWordSearch(candidates: Word[], level: Level): WordSearch | null {
-  const cfg = SEARCH_LEVELS[level];
+export function buildWordSearch(
+  candidates: Word[],
+  cfg: Pick<SearchLevelConfig, "size" | "count" | "dirs">
+): WordSearch | null {
   const { size, dirs } = cfg;
 
   // Mots uniques (par lettres), du plus long au plus court : plus facile à placer.

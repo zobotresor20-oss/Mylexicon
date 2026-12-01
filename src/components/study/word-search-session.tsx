@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { useLexicon } from "@/lib/store";
 import { pickTopicWords } from "@/lib/topic";
 import {
-  SEARCH_LEVELS,
+  buildSearchLevels,
   buildWordSearch,
   isSearchWord,
   lineCells,
@@ -80,13 +80,11 @@ export function WordSearchSession({ onExit }: { onExit: () => void }) {
     return () => clearInterval(id);
   }, [phase]);
 
-  const poolSizes = useMemo(() => {
-    const out = {} as Record<Level, number>;
-    for (const l of LEVELS) {
-      out[l] = words.filter((w) => isSearchWord(w, SEARCH_LEVELS[l].size)).length;
-    }
-    return out;
-  }, [words]);
+  // Taille de grille et nombre de mots par niveau, recalculés d'après le
+  // dictionnaire : le niveau difficile utilise tout le vocabulaire utilisable
+  // (dans la limite où la grille reste jouable), moyen la moitié, facile un quart.
+  const levels = useMemo(() => buildSearchLevels(words), [words]);
+  const totalEligible = useMemo(() => words.filter(isSearchWord).length, [words]);
 
   const foundMap = useMemo(() => {
     const m = new Map<string, number>();
@@ -115,11 +113,11 @@ export function WordSearchSession({ onExit }: { onExit: () => void }) {
   );
 
   function start() {
-    const cfg = SEARCH_LEVELS[level];
-    const pool = words.filter((w) => isSearchWord(w, cfg.size));
+    const cfg = levels[level];
+    const pool = words.filter(isSearchWord);
     // On tire quelques mots de plus que nécessaire : certains peuvent ne pas se placer.
     const candidates = pickTopicWords(pool, cards, Math.min(pool.length, cfg.count + 4));
-    const p = buildWordSearch(candidates, level);
+    const p = buildWordSearch(candidates, cfg);
     if (!p) {
       toast.error("Pas assez de mots adaptés à ce niveau.");
       return;
@@ -231,7 +229,7 @@ export function WordSearchSession({ onExit }: { onExit: () => void }) {
   }
 
   // --- Pas de mots utilisables ---
-  if (LEVELS.every((l) => poolSizes[l] < 3)) {
+  if (totalEligible < 3) {
     return (
       <GameShell title="Mots mêlés" onExit={onExit}>
         <EmptyState
@@ -258,35 +256,23 @@ export function WordSearchSession({ onExit }: { onExit: () => void }) {
           </div>
           <div className="space-y-2">
             {LEVELS.map((l) => {
-              const cfg = SEARCH_LEVELS[l];
-              const ok = poolSizes[l] >= 3;
+              const cfg = levels[l];
               return (
                 <button
                   key={l}
-                  disabled={!ok}
                   onClick={() => setLevel(l)}
                   className={cn(
                     "w-full text-left rounded-lg border p-3 transition-all",
-                    level === l ? "border-primary bg-primary/10" : "hover:border-primary/40",
-                    !ok && "opacity-40 cursor-not-allowed"
+                    level === l ? "border-primary bg-primary/10" : "hover:border-primary/40"
                   )}
                 >
                   <p className="font-semibold">{cfg.label}</p>
                   <p className="text-xs text-muted-foreground">{cfg.help}</p>
-                  {!ok && (
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      Pas assez de mots assez courts pour ce niveau.
-                    </p>
-                  )}
                 </button>
               );
             })}
           </div>
-          <Button
-            className="w-full h-11"
-            onClick={start}
-            disabled={poolSizes[level] < 3}
-          >
+          <Button className="w-full h-11" onClick={start}>
             <Grid3x3 className="h-4 w-4" /> Lancer la grille
           </Button>
           <p className="text-xs text-muted-foreground">
